@@ -1,10 +1,11 @@
 /**
  * ULTRON AI Desktop State Machine (pure, testable reducer).
  * Covers all 13 required application states, forced-visibility approval gating,
- * trust indicators, history log, and workspace navigation.
+ * trust indicators, secret redaction in logs/history, and workspace navigation.
  */
 
 import type { AppStateId, PlanStep, RunMode, UltronEvent } from "./protocol";
+import { redactSecrets } from "./redact";
 
 export type WorkspaceTab =
   | "assistant"
@@ -24,6 +25,14 @@ export interface ApprovalRequest {
   screenText: string[];
   target: string | null;
   seenDetails: boolean;
+}
+
+export interface GuideAnnotation {
+  label: string;
+  xPct: number;
+  yPct: number;
+  wPct: number;
+  hPct: number;
 }
 
 export interface TaskHistoryEntry {
@@ -55,6 +64,8 @@ export interface DesktopState {
   appState: AppStateId;
   mode: RunMode;
   theme: "dark" | "light";
+  highContrast: boolean;
+  compactPill: boolean;
   activeTab: WorkspaceTab;
   mockMode: boolean;
   sessionId: string | null;
@@ -63,10 +74,13 @@ export interface DesktopState {
   statusMessage: string;
   observedApp: string | null;
   micActive: boolean;
+  voiceNote: string;
   screenActive: boolean;
   controlActive: boolean;
   steps: PlanStep[];
   approval: ApprovalRequest | null;
+  guideAnnotation: GuideAnnotation | null;
+  historyQuery: string;
   eventLog: Array<{ ts: string; type: string; detail: string }>;
   history: TaskHistoryEntry[];
   memories: MemoryItem[];
@@ -79,6 +93,8 @@ export interface DesktopState {
     voiceEnabled: boolean;
     reducedMotion: boolean;
     logRedactionEnabled: boolean;
+    logRetentionDays: number;
+    notifyOnComplete: boolean;
   };
 }
 
@@ -103,6 +119,8 @@ export function createInitialState(): DesktopState {
     appState: "idle",
     mode: "act",
     theme: "dark",
+    highContrast: false,
+    compactPill: false,
     activeTab: "assistant",
     mockMode: true,
     sessionId: null,
@@ -111,10 +129,13 @@ export function createInitialState(): DesktopState {
     statusMessage: "Ready for voice or text instructions.",
     observedApp: null,
     micActive: false,
+    voiceNote: "",
     screenActive: false,
     controlActive: false,
     steps: [],
     approval: null,
+    guideAnnotation: null,
+    historyQuery: "",
     eventLog: [],
     history: [],
     memories: [
@@ -149,6 +170,8 @@ export function createInitialState(): DesktopState {
       voiceEnabled: false,
       reducedMotion: false,
       logRedactionEnabled: true,
+      logRetentionDays: 7,
+      notifyOnComplete: true,
     },
   };
 }
@@ -163,12 +186,20 @@ export function canApprove(state: DesktopState): boolean {
   return state.approval.seenDetails;
 }
 
+function safeDetail(state: DesktopState, text: string): string {
+  return state.settings.logRedactionEnabled ? redactSecrets(text) : text;
+}
+
 function appendLog(
   state: DesktopState,
   type: string,
   detail: string
 ): DesktopState["eventLog"] {
-  const entry = { ts: new Date().toLocaleTimeString(), type, detail };
+  const entry = {
+    ts: new Date().toLocaleTimeString(),
+    type,
+    detail: safeDetail(state, detail),
+  };
   return [entry, ...state.eventLog].slice(0, 100);
 }
 
@@ -191,10 +222,11 @@ export function reduceEvent(state: DesktopState, event: UltronEvent): DesktopSta
         ...state,
         appState: "understanding",
         taskId: event.task,
-        instruction: event.text,
+        instruction: safeDetail(state, event.text),
         statusMessage: `Understanding ${event.source} instruction…`,
         steps: [],
         approval: null,
+        guideAnnotation: null,
         micActive: event.source === "voice",
         eventLog: appendLog(state, event.type, event.text),
       };
@@ -222,6 +254,10 @@ export function reduceEvent(state: DesktopState, event: UltronEvent): DesktopSta
         appState: "observing",
         observedApp: event.targetApp,
         screenActive: true,
+        guideAnnotation:
+          state.mode === "guide"
+            ? { label: `Target: ${event.targetApp}`, xPct: 18, yPct: 24, wPct: 64, hPct: 48 }
+            : null,
         statusMessage: `Observing ${event.targetApp}…`,
         eventLog: appendLog(state, event.type, event.targetApp),
       };
@@ -242,11 +278,11 @@ export function reduceEvent(state: DesktopState, event: UltronEvent): DesktopSta
         statusMessage: "Approval required before continuing.",
         approval: {
           id: event.id,
-          question: event.question,
+          question: safeDetail(state, event.question),
           allowLabel: event.allowLabel,
           preview: event.preview && event.preview.length > 0 ? event.preview : null,
           previewInvalid: event.preview === "",
-          screenText: event.screenText ?? [],
+          screenText: (event.screenText ?? []).map((line) => safeDetail(state, line)),
           target: event.target ?? null,
           seenDetails: false,
         },
@@ -312,10 +348,10 @@ export function reduceEvent(state: DesktopState, event: UltronEvent): DesktopSta
     case "task_failed": {
       const entry: TaskHistoryEntry = {
         id: event.task,
-        instruction: state.instruction || "(unknown task)",
+        instruction: safeDetail(state, state.instruction || "(unknown task)"),
         mode: state.mode,
         outcome: "failed",
-        summary: event.reason,
+        summary: safeDetail(state, event.reason),
         steps: state.steps.length,
         timestamp: new Date().toLocaleTimeString(),
       };
@@ -326,6 +362,7 @@ export function reduceEvent(state: DesktopState, event: UltronEvent): DesktopSta
         screenActive: false,
         controlActive: false,
         approval: null,
+        guideAnnotation: null,
         statusMessage: `Failed: ${event.reason}`,
         history: state.settings.keepHistory ? [entry, ...state.history].slice(0, 200) : state.history,
         eventLog: appendLog(state, event.type, event.reason),
@@ -335,10 +372,10 @@ export function reduceEvent(state: DesktopState, event: UltronEvent): DesktopSta
     case "task_completed": {
       const entry: TaskHistoryEntry = {
         id: event.task,
-        instruction: state.instruction || "(unknown task)",
+        instruction: safeDetail(state, state.instruction || "(unknown task)"),
         mode: state.mode,
         outcome: "completed",
-        summary: event.summary,
+        summary: safeDetail(state, event.summary),
         steps: event.steps,
         timestamp: new Date().toLocaleTimeString(),
       };
@@ -349,6 +386,7 @@ export function reduceEvent(state: DesktopState, event: UltronEvent): DesktopSta
         screenActive: false,
         controlActive: false,
         approval: null,
+        guideAnnotation: null,
         statusMessage: event.summary,
         history: state.settings.keepHistory ? [entry, ...state.history].slice(0, 200) : state.history,
         eventLog: appendLog(state, event.type, event.summary),
@@ -358,10 +396,10 @@ export function reduceEvent(state: DesktopState, event: UltronEvent): DesktopSta
     case "emergency_stop": {
       const entry: TaskHistoryEntry = {
         id: event.task || `stop-${Date.now()}`,
-        instruction: state.instruction || "(stopped)",
+        instruction: safeDetail(state, state.instruction || "(stopped)"),
         mode: state.mode,
         outcome: "stopped",
-        summary: event.reason,
+        summary: safeDetail(state, event.reason),
         steps: state.steps.length,
         timestamp: new Date().toLocaleTimeString(),
       };
@@ -372,6 +410,7 @@ export function reduceEvent(state: DesktopState, event: UltronEvent): DesktopSta
         screenActive: false,
         controlActive: false,
         approval: null,
+        guideAnnotation: null,
         statusMessage: `Emergency stop: ${event.reason}`,
         history: state.settings.keepHistory ? [entry, ...state.history].slice(0, 200) : state.history,
         eventLog: appendLog(state, event.type, event.reason),
