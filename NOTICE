@@ -1,0 +1,21 @@
+ULTRON AI — Third-Party Attribution Notice
+==========================================
+
+This project incorporates architectural patterns and protocol validation designs
+adapted from the following open-source projects:
+
+1. openSkydive
+   Repository: https://github.com/ThinkFlowLab/openSkydive
+   Upstream Commit: 72e0fb1affbb0944f5c43f1f26550bbf0537a46c
+   License: Apache License 2.0
+   Modified for ULTRON AI: protocol validation helpers, overlay state-machine
+   patterns, and forced-visibility confirmation gating.
+
+2. openai-cua-sample-app (reference only)
+   Repository: https://github.com/openai/openai-cua-sample-app
+   Upstream Commit: 6dd34b40acc1d002696ccd41aaf0a1f2f2be290c
+   License: MIT License (Copyright (c) 2025 OpenAI)
+   Used as architectural reference for backend CUA loops and test lab scenarios.
+
+No OpenAI, Skydive, or ThinkFlowLab branding, logos, or proprietary assets are
+used in ULTRON AI.

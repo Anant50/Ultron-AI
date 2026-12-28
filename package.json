@@ -1,0 +1,20 @@
+{
+  "name": "ultron-ai-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "ULTRON AI desktop overlay and workspace frontend (Tauri-ready TypeScript + Vite)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.1.0"
+  }
+}
